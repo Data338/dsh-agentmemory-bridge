@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Ponte de memória do agente",
+    "description": "Espelha as sessões do DSH no servidor agentmemory compartilhado e injeta o contexto do projeto no system prompt.",
+    "detail": "docs/DETAIL.md"
+  }
+}

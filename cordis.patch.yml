@@ -1,0 +1,18 @@
+# dsh-agentmemory-bridge: mirrors DSH sessions into the shared agentmemory
+# server (localhost:3111) and injects the project context into the prompt.
+#
+# All tunables live here so the user's patch layer survives upgrades. The
+# plugin never throws into the session: if the daemon is down it goes quiet.
+- insert:
+    - id: agentmemory-bridge
+      name: dsh-agentmemory-bridge
+      config:
+        url: http://localhost:3111
+        project: korolev
+        agentId: dsh
+        capture: true
+        injectContext: true
+        injectInstructions: true
+        nativeTool: true
+        contextBudget: 1200
+        consolidateOnEnd: false

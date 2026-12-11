@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Agent memory bridge",
+    "description": "Mirrors DSH sessions into the shared agentmemory server and injects the project context into the system prompt.",
+    "detail": "docs/DETAIL.md"
+  }
+}
