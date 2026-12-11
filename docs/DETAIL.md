@@ -15,7 +15,8 @@ um recorte do que é relevante para o que está sendo feito.
 | `user/message` (source `user`) | `POST /observe` (`prompt_submit`) | `prompt`, `message_id` |
 | `assistant/message` | `POST /observe` (`assistant_text` e `reasoning`) | `text`, `turn`, `step`, `interrupted` |
 | `tool/call` | `POST /observe` (`pre_tool_use`) | `tool_name`, `call_id`, `tool_input` |
-| `tool/result` | `POST /observe` (`post_tool_use`/`post_tool_failure`) | `tool_output`, `error` |
+| `tool/result` | `POST /observe` (`post_tool_use`/`post_tool_failure`); em `git commit`, `POST /session/commit` | `tool_output`, `error`, `sha` |
+| `approval/asked` / `approval/decided` | `POST /observe` (`approval_asked`/`approval_decided`) | payload do evento |
 | `turn/end` | `POST /observe` (`stop`) | `reason`, `assistant_response` |
 | `compaction/start` / `compaction/end` | `POST /observe` (`pre_compact` / `session_compacted`) | — |
 | `session/disposed` | `POST /session/end` | `final: true` |
@@ -95,6 +96,13 @@ do agente. O plugin não mexe em tools de MCP e não usa `system-prompt/assemble
 faz append do texto e **atualiza o bloco de contexto da sessão**. O `/context`
 inclui `# agentmemory pinned slots` e o slot é selecionado primeiro (recência
 agora), então sobrevive ao budget. `action="pins"` lista os slots.
+
+## 7. Commit link e arquivos
+
+`git commit` é detectado nos argumentos de tool; o SHA sai do output e
+`POST /session/commit` liga o commit à sessão (message, branch/repo opcionais).
+`fs/observed` alimenta o conjunto de arquivos do enrich mesmo quando o arquivo
+é tocado por bash/outro tool, sem depender de parsing de argumentos.
 
 Requer `AGENTMEMORY_SLOTS=true` em `~/.agentmemory/.env` do servidor e
 restart; sem isso a API responde "Memory slots not enabled".

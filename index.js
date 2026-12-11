@@ -268,6 +268,7 @@ export function apply(ctx, config) {
     calls: new Map(),
     ended: false,
     lastSeq: -1,
+    commitCalls: new Set(),
     files: [],
     recall: '',
     lastRecallKey: '',
@@ -707,6 +708,7 @@ export function apply(ctx, config) {
         const callId = String(data.callId ?? '');
         state.calls.set(callId, data.name ?? 'unknown');
         addFiles(state, data.arguments);
+        if (/\bgit\b[^\n]*\bcommit\b/i.test(String(data.arguments ?? ''))) state.commitCalls.add(callId);
         await observe(session, 'pre_tool_use', {
           tool_name: data.name ?? 'unknown',
           call_id: callId,
@@ -718,12 +720,27 @@ export function apply(ctx, config) {
       case 'tool/result': {
         const callId = String(data.message?.toolCallId ?? '');
         const failed = data.message?.isError === true;
+        const output = textOf(data.message?.content);
         await observe(session, failed ? 'post_tool_failure' : 'post_tool_use', {
           tool_name: state.calls.get(callId) ?? 'unknown',
           call_id: callId,
-          tool_output: truncate(textOf(data.message?.content)),
+          tool_output: truncate(output),
           ...(data.error ? { error: `${data.error.name}: ${data.error.reason ?? ''}` } : {}),
         });
+        if (!failed && state.commitCalls.delete(callId)) {
+          const match = output.match(/\[[^\]\n]*?([0-9a-f]{7,40})[^\]\n]*?\]/i);
+          if (match) {
+            const line = output.split('\n').map((item) => item.trim()).find((item) => item.startsWith('[') && item.includes(']'));
+            const message = line ? line.replace(/^\[[^\]]*\]\s*/, '').slice(0, 500) : undefined;
+            void request('/session/commit', {
+              sessionId: String(session.id),
+              sha: match[1],
+              ...(message ? { message } : {}),
+            }).then((result) => {
+              if (!result.ok) log(`commit link falhou: ${match[1]}`);
+            });
+          }
+        }
         return;
       }
 
@@ -757,6 +774,14 @@ export function apply(ctx, config) {
         await observe(session, 'todo_write', { payload: truncate(JSON.stringify(data)) });
         return;
 
+      case 'approval/asked':
+        await observe(session, 'approval_asked', { payload: truncate(JSON.stringify(data)) });
+        return;
+
+      case 'approval/decided':
+        await observe(session, 'approval_decided', { payload: truncate(JSON.stringify(data)) });
+        return;
+
       default:
         return;
     }
@@ -765,6 +790,20 @@ export function apply(ctx, config) {
   // --- assinaturas ----------------------------------------------------------
   // A sessão é aberta no `agent/created` (attach), que tem o agente e o goal.
   // O `session/created` sozinho não sabe o goal e podia iniciar antes do attach.
+  ctx.on('fs/observed', (target, observation, actor) => {
+    try {
+      const session = actor?.session ?? actor?.agent?.session;
+      if (!session) return;
+      const path = target?.displayPath;
+      if (typeof path !== 'string' || !path) return;
+      const state = sessions.get(String(session.id));
+      if (!state) return;
+      addFiles(state, { path });
+    } catch {
+      /* observação de FS é best effort */
+    }
+  });
+
   ctx.on('agent/created', async ({ agent }) => {
     // Serial e aguardado: segura o primeiro assembly até o `/context` voltar,
     // senão a sessão nasce sem o bloco de memória.

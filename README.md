@@ -17,6 +17,7 @@ cada turno**.
 - **Linhagem:** `session_meta` (parent/depth/preset) + goal/todo/compaction summary.
 - **Superfície única:** tool `memory` (`recall`/`context`/`save`/`lesson`/`pin`/`pins`); o MCP do agentmemory fica oculto no DSH.
 - **Pins:** `action="pin"` grava a decisão num slot e ela entra no `<context>`; exige `AGENTMEMORY_SLOTS=true` no servidor.
+- **Commit link + approvals:** `git commit` liga o SHA à sessão; approvals e `fs/observed` também são capturados.
 - **Resiliência:** fila com limite + circuit breaker; servidor fora do ar não
   derruba a sessão.
 
