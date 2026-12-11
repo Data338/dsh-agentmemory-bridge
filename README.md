@@ -14,6 +14,7 @@ cada turno**.
   do step.
 - **Enrich por arquivo:** `/enrich` com os caminhos tocados e
   `<memory-files>` no mesmo snapshot.
+- **Linhagem:** `session_meta` (parent/depth/preset) + goal/todo/compaction summary.
 - **Tool nativa:** `memory_context`.
 - **Resiliência:** fila com limite + circuit breaker; servidor fora do ar não
   derruba a sessão.

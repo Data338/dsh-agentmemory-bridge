@@ -257,9 +257,39 @@ export function apply(ctx, config) {
     const cwd = safeCwd(session);
     const project = projectOf(cwd);
     const agentId = cfg.agentId ? { agentId: cfg.agentId } : {};
+    const header = session.header ?? {};
+    const lineage = {
+      parent_session: header.parentSession ? String(header.parentSession) : null,
+      delegation_depth: typeof header.delegationDepth === 'number' ? header.delegationDepth : null,
+      agent_preset: typeof header.agentPreset === 'string' ? header.agentPreset : null,
+      origin: header.origin ?? null,
+      is_seeded: header.isSeeded === true,
+    };
 
     return (async () => {
-      const started = await request('/session/start', { sessionId: id, project, cwd, ...agentId }, cfg.startTimeout);
+      const started = await request('/session/start', {
+        sessionId: id,
+        project,
+        cwd,
+        ...agentId,
+        // Linhagem: o 0.9.34 ainda faz whitelist e descarta; vai no corpo para
+        // o dia em que aceitar e para debug.
+        parentSession: lineage.parent_session,
+        delegationDepth: lineage.delegation_depth,
+        agentPreset: lineage.agent_preset,
+      }, cfg.startTimeout);
+      if (started.ok) {
+        // O servidor não guarda linhagem no registro da sessão; o bridge
+        // preserva como observação (session_meta) para summary/consolidação.
+        enqueue('/observe', {
+          hookType: 'session_meta',
+          sessionId: id,
+          project,
+          cwd,
+          timestamp: new Date().toISOString(),
+          data: { ...(cfg.agentId ? { agent_id: cfg.agentId } : {}), ...lineage, cwd },
+        });
+      }
       if (cfg.injectContext && started.ok) {
         const context = await request(
           '/context',
@@ -648,6 +678,18 @@ export function apply(ctx, config) {
 
       case 'compaction/end':
         await observe(session, 'session_compacted', {});
+        return;
+
+      case 'compaction/summary':
+        await observe(session, 'compaction_summary', { payload: truncate(JSON.stringify(data)) });
+        return;
+
+      case 'goal/change':
+        await observe(session, 'goal_change', { payload: truncate(JSON.stringify(data)) });
+        return;
+
+      case 'todo/write':
+        await observe(session, 'todo_write', { payload: truncate(JSON.stringify(data)) });
         return;
 
       default:
