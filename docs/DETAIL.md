@@ -68,7 +68,7 @@ contexto de arquivo, bugs conhecidos e convenções para perto do turno.
 
 ### 5. Superfície única
 
-- Uma tool nativa `memory` com `action`: `recall`, `context`, `save`, `lesson`.
+- Uma tool nativa `memory` com `action`: `recall`, `context`, `save`, `lesson`, `pin`, `pins`.
 - As tools `mcp__agentmemory__*` são **escondidas no DSH** (`agent.ctx.tools.restrict`);
   o MCP continua servindo OpenCode/Hermes. O modelo vê só `memory`.
 
@@ -87,6 +87,16 @@ contexto de arquivo, bugs conhecidos e convenções para perto do turno.
 Tudo é registrado com `ctx.effect`/`agent.ctx.effect` e desmontado no descarte
 do agente. O plugin não mexe em tools de MCP e não usa `system-prompt/assemble`
 (que é para apresentação, não para adicionar texto).
+
+### 6. Pins (slots)
+
+`action="pin"` cria/usa o slot de projeto `decisions` (ou o `label` passado),
+faz append do texto e **atualiza o bloco de contexto da sessão**. O `/context`
+inclui `# agentmemory pinned slots` e o slot é selecionado primeiro (recência
+agora), então sobrevive ao budget. `action="pins"` lista os slots.
+
+Requer `AGENTMEMORY_SLOTS=true` em `~/.agentmemory/.env` do servidor e
+restart; sem isso a API responde "Memory slots not enabled".
 
 ## Configuração
 
