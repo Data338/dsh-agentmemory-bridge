@@ -38,7 +38,7 @@ servidor; o bridge já manda os campos no corpo, então o patch é compatível.
 ### 2. Contexto de sessão (system prompt)
 
 No `agent/created` (serial e awaited), o plugin abre a sessão, puxa
-`POST /context` com `contextBudget` e registra a seção `agentmemory:context`
+`POST /context` com `contextBudget` e registra a seção `agentmemory:context` (texto `<memory>`)
 no `agent.ctx`, ordem 120. É o equivalente nativo do `AGENTS.md`: baseline de
 perfil, sessões recentes e lições no começo da conversa.
 
@@ -49,8 +49,8 @@ No `agent/pre-step` — waterfall awaited no escopo do agente — o plugin:
 1. pega a última mensagem humana do step e os arquivos tocados na sessão;
 2. chama em paralelo `POST /search` (`targetLayer: "memory"`, narrative) e
    `POST /lessons/search`; se o conjunto de arquivos mudou, `POST /enrich`;
-3. monta `<memory-recall>` com as lições (confiança + conteúdo) e as memórias,
-   mais `<memory-files>` com o enrich;
+3. monta `<memory>` com `<lessons>` (confiança + conteúdo), `<memories>` e
+   `<files>` (enrich);
 4. **prepend** a mensagem de recall na decisão do `agent/pre-step` (spread do
    decision, como a doc exige), então ela entra no step a que pertence.
 
@@ -63,12 +63,14 @@ na decisão é o caminho determinado.
 Os caminhos saem dos argumentos de `tool/call` (chaves `path`, `file`,
 `file_path`, `filePath`, … e tokens `@arquivo`). Quando o conjunto muda, o
 plugin chama `POST /enrich` com `{ sessionId, files, terms, project }` e anexa
-`<memory-files>…</memory-files>` ao mesmo snapshot de recall. É o que traz
+`<files>…</files>` ao mesmo snapshot de recall. É o que traz
 contexto de arquivo, bugs conhecidos e convenções para perto do turno.
 
-### 5. Tools nativas
+### 5. Superfície única
 
-- `memory_context` — puxa o bloco fresco de `/context` sob demanda.
+- Uma tool nativa `memory` com `action`: `recall`, `context`, `save`, `lesson`.
+- As tools `mcp__agentmemory__*` são **escondidas no DSH** (`agent.ctx.tools.restrict`);
+  o MCP continua servindo OpenCode/Hermes. O modelo vê só `memory`.
 
 ## Integração Cordis (pontos de extensão)
 
@@ -79,7 +81,8 @@ contexto de arquivo, bugs conhecidos e convenções para perto do turno.
 | `agent/pre-step` | `agent.ctx`, waterfall | recall por turno: prepend da mensagem na decisão |
 | `systemPrompt.section()` | `agent.ctx`, ordem 120 | baseline de contexto + instruções |
 | `session/disposed` / `agent/disposed` | `agent.ctx` | fechar sessão (final true/false) e desanexar |
-| `ctx.tools.register()` | root, em `ctx.effect` | tool nativa `memory_context` |
+| `ctx.tools.register()` | root, em `ctx.effect` | tool nativa única `memory` |
+| `agent.ctx.tools.restrict()` | `agent.ctx` | esconde as tools MCP do agentmemory no DSH |
 
 Tudo é registrado com `ctx.effect`/`agent.ctx.effect` e desmontado no descarte
 do agente. O plugin não mexe em tools de MCP e não usa `system-prompt/assemble`
@@ -97,13 +100,13 @@ do agente. O plugin não mexe em tools de MCP e não usa `system-prompt/assemble
 | `injectInstructions` | `true` | bloco `<agentmemory>` |
 | `recall` | `true` | recall por turno |
 | `recallBudget` | `350` | tokens do `/search` por turno |
-| `recallLimit` | `4` | itens no `<memory-recall>` |
+| `recallLimit` | `4` | itens no `<memory>` |
 | `enrich` | `true` | enrich por arquivo |
-| `enrichBudget` | `600` | teto do `<memory-files>` |
+| `enrichBudget` | `600` | teto do `<files>` |
 | `fileLimit` | `20` | arquivos rastreados por sessão |
 | `prefetchTimeout` | `2000` | timeout do prefetch no `pre-step` |
 | `contextBudget` | `1200` | tokens do contexto de sessão |
-| `nativeTool` | `true` | registra `memory_context` |
+| `nativeTool` | `true` | registra a tool `memory` |
 | `consolidateOnEnd` | `false` | `crystals/auto` + pipeline no fim |
 | `debug` | `false` | loga falhas de transporte |
 
@@ -119,7 +122,7 @@ curl -fsS -H "Authorization: Bearer $(cat ~/.agentmemory/secret)" \
 
 No log da sessão DSH (`session.v4.jsonl.zstd`), o primeiro `system/message`
 deve conter `<agentmemory>` e `<agentmemory-context>`; os snapshots de
-contexto seguintes devem conter `<memory-recall>`/`<memory-files>` quando
+contexto seguintes devem conter `<memory>` quando
 houver resultado.
 
 ## Limites conhecidos
@@ -127,7 +130,7 @@ houver resultado.
 - O recall roda no caminho crítico do step: `/search` leva ~0,8 s e
   `/lessons/search` ~9 ms; `prefetchTimeout` limita a espera. Servidor fora,
   o step segue sem recall.
-- `/search` devolve narrativa; o `<memory-recall>` é truncado por item.
+- `/search` devolve narrativa; o `<memory>` é truncado por item.
 - O conjunto de arquivos vem dos argumentos de tool, não de `fs/observed`
   (atribuição de sessão mais confiável no primeiro).
 - `session/disposed` pode não disparar em kill -9; o sweep de abandono do

@@ -7,15 +7,15 @@ cada turno**.
 
 - **Captura:** `session/start` → `observe` (prompt, resposta, reasoning, tool
   call/result, fim de turno, compactação) → `session/end`.
-- **Contexto de sessão:** `agentmemory:context` no system prompt, com
+- **Contexto de sessão:** bloco `<memory>` no system prompt, com
   `/context` e budget.
 - **Recall por turno:** no `agent/pre-step`, `/search` (memórias) +
-  `/lessons/search` em paralelo, com prepend de `<memory-recall>` na decisão
+  `/lessons/search` em paralelo, com prepend de `<memory>` na decisão
   do step.
 - **Enrich por arquivo:** `/enrich` com os caminhos tocados e
-  `<memory-files>` no mesmo snapshot.
+  `<files>` no mesmo `<memory>`.
 - **Linhagem:** `session_meta` (parent/depth/preset) + goal/todo/compaction summary.
-- **Tool nativa:** `memory_context`.
+- **Superfície única:** tool `memory` (`recall`/`context`/`save`/`lesson`); o MCP do agentmemory fica oculto no DSH.
 - **Resiliência:** fila com limite + circuit breaker; servidor fora do ar não
   derruba a sessão.
 
@@ -44,11 +44,11 @@ fallback.
 | `injectContext` | `true` | contexto de sessão no system prompt |
 | `recall` | `true` | recall por turno |
 | `recallBudget` | `350` | tokens do `/search` por turno |
-| `recallLimit` | `4` | itens no `<memory-recall>` |
+| `recallLimit` | `4` | itens no `<memory>` |
 | `enrich` | `true` | enrich por arquivo |
-| `enrichBudget` | `600` | teto do `<memory-files>` |
+| `enrichBudget` | `600` | teto do `<files>` |
 | `contextBudget` | `1200` | tokens do contexto de sessão |
-| `nativeTool` | `true` | registra `memory_context` |
+| `nativeTool` | `true` | registra a tool `memory` |
 | `consolidateOnEnd` | `false` | `crystals/auto` + pipeline no fim |
 
 Mapa completo de eventos, hooks Cordis e limites: [`docs/DETAIL.md`](docs/DETAIL.md).
@@ -61,7 +61,7 @@ curl -fsS -H "Authorization: Bearer $(cat ~/.agentmemory/secret)" \
 ```
 
 No log da sessão DSH devem constar `<agentmemory>` e `<agentmemory-context>`
-no primeiro `system/message`, e `<memory-recall>` nos snapshots de contexto
+no primeiro `system/message`, e `<memory>` nos snapshots de contexto
 quando houver resultado.
 
 ## Licença
