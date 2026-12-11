@@ -19,7 +19,7 @@ um recorte do que é relevante para o que está sendo feito.
 | `turn/end` | `POST /observe` (`stop`) | `reason`, `assistant_response` |
 | `compaction/start` / `compaction/end` | `POST /observe` (`pre_compact` / `session_compacted`) | — |
 | `session/disposed` | `POST /session/end` | `final: true` |
-| `session/created` (após start) | `POST /observe` (`session_meta`) | `parent_session`, `delegation_depth`, `agent_preset`, `origin`, `is_seeded` |
+| `session/created` (só com linhagem/goal) | `POST /observe` (`session_meta`) | `parent_session`, `delegation_depth`, `agent_preset`, `goal`, `origin`, `is_seeded` |
 | `compaction/summary` | `POST /observe` (`compaction_summary`) | sumário do DSH |
 | `goal/change` / `todo/write` | `POST /observe` (`goal_change` / `todo_write`) | payload do evento |
 
@@ -28,12 +28,13 @@ a sessão. O servidor aplica o `scrubRecord` dele em cada payload.
 
 ### 1.1 Linhagem de sessão
 
-O `/session/start` recebe `parentSession`, `delegationDepth` e `agentPreset`, mas o
-agentmemory 0.9.34 faz **whitelist** dos campos e descarta esses. O bridge grava
-então uma observação `session_meta` com `parent_session`, `delegation_depth`,
-`agent_preset`, `origin` e `is_seeded`. Para a linhagem virar campo de primeira
-classe no registro de sessão (e aparecer no `/context`), é preciso patch no
-servidor; o bridge já manda os campos no corpo, então o patch é compatível.
+O `/session/start` envia `parentSession`, `delegationDepth`, `agentPreset` e
+`goal` (lido do `ctx.goals`). O servidor local foi **patcheado em 2026-12-11**
+para aceitar e persistir esses campos no registro de sessão — o 0.9.34 original
+faz whitelist e os descartava. A observação `session_meta` só é emitida quando
+há linhagem/goal, para não poluir sessões top-level, e serve de insumo para
+summary/consolidação. O patch é local no `dist` do agentmemory (com backup);
+um upgrade do pacote o sobrescreve.
 
 ### 2. Contexto de sessão (system prompt)
 

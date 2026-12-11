@@ -275,7 +275,7 @@ export function apply(ctx, config) {
     lastEnrichKey: '',
   });
 
-  const startSession = (session, state) => {
+  const startSession = (session, state, goalText) => {
     const id = String(session.id);
     const cwd = safeCwd(session);
     const project = projectOf(cwd);
@@ -300,18 +300,26 @@ export function apply(ctx, config) {
         parentSession: lineage.parent_session,
         delegationDepth: lineage.delegation_depth,
         agentPreset: lineage.agent_preset,
+        ...(goalText ? { goal: goalText } : {}),
       }, cfg.startTimeout);
       if (started.ok) {
-        // O servidor não guarda linhagem no registro da sessão; o bridge
-        // preserva como observação (session_meta) para summary/consolidação.
-        enqueue('/observe', {
-          hookType: 'session_meta',
-          sessionId: id,
-          project,
-          cwd,
-          timestamp: new Date().toISOString(),
-          data: { ...(cfg.agentId ? { agent_id: cfg.agentId } : {}), ...lineage, cwd },
-        });
+        // O servidor patcheado guarda a linhagem no registro da sessão. A
+        // observação session_meta fica só para sessões com linhagem/goal
+        // (top-level não polui o store) e ajuda summary/consolidação.
+        const hasLineage = Boolean(lineage.parent_session)
+          || lineage.delegation_depth !== null
+          || Boolean(lineage.agent_preset)
+          || Boolean(goalText);
+        if (hasLineage) {
+          enqueue('/observe', {
+            hookType: 'session_meta',
+            sessionId: id,
+            project,
+            cwd,
+            timestamp: new Date().toISOString(),
+            data: { ...(cfg.agentId ? { agent_id: cfg.agentId } : {}), ...lineage, goal: goalText, cwd },
+          });
+        }
       }
       if (cfg.injectContext && started.ok) {
         const context = await request(
@@ -325,7 +333,7 @@ export function apply(ctx, config) {
     })();
   };
 
-  const ensureStarted = (session) => {
+  const ensureStarted = (session, goalText) => {
     const id = String(session.id);
     let state = sessions.get(id);
     if (state?.started) return state.started;
@@ -333,7 +341,7 @@ export function apply(ctx, config) {
       state = newSessionState();
       sessions.set(id, state);
     }
-    state.started = startSession(session, state);
+    state.started = startSession(session, state, goalText);
     return state.started;
   };
 
@@ -560,7 +568,14 @@ export function apply(ctx, config) {
       state = newSessionState();
       sessions.set(id, state);
     }
-    if (!state.started) state.started = startSession(agent.session, state);
+    let goalText = null;
+    try {
+      const goal = ctx.goals?.get?.(agent);
+      if (goal && typeof goal.objective === 'string' && goal.objective.trim()) goalText = goal.objective.trim().slice(0, 500);
+    } catch {
+      /* serviço de goal opcional */
+    }
+    if (!state.started) state.started = startSession(agent.session, state, goalText);
 
     try {
       record.eventDispose = agent.ctx.on('session/event', (session, event) => {
@@ -748,13 +763,8 @@ export function apply(ctx, config) {
   };
 
   // --- assinaturas ----------------------------------------------------------
-  const needsSession = cfg.capture || cfg.injectContext || cfg.nativeTool;
-
-  ctx.on('session/created', (session) => {
-    if (!needsSession) return;
-    void ensureStarted(session).catch(() => {});
-  });
-
+  // A sessão é aberta no `agent/created` (attach), que tem o agente e o goal.
+  // O `session/created` sozinho não sabe o goal e podia iniciar antes do attach.
   ctx.on('agent/created', async ({ agent }) => {
     // Serial e aguardado: segura o primeiro assembly até o `/context` voltar,
     // senão a sessão nasce sem o bloco de memória.
