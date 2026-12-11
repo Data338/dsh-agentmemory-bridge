@@ -1,9 +1,9 @@
 # Agent memory bridge
 
 Liga o DeepSeek Harness ao `agentmemory` compartilhado do workspace
-(`http://localhost:3111`). O objetivo é que a memória deixe de ser opcional:
-a sessão é capturada sozinha e o contexto do projeto entra no prompt sem o
-modelo precisar chamar nada.
+(`http://localhost:3111`). A memória deixa de ser opcional: a sessão é
+capturada sozinha, o contexto do projeto entra no prompt e cada turno recebe
+um recorte do que é relevante para o que está sendo feito.
 
 ## O que ele faz
 
@@ -13,95 +13,111 @@ modelo precisar chamar nada.
 | --- | --- | --- |
 | `session/created` / `agent/created` | `POST /session/start` | `sessionId`, `project`, `cwd`, `agentId` |
 | `user/message` (source `user`) | `POST /observe` (`prompt_submit`) | `prompt`, `message_id` |
-| `assistant/message` | `POST /observe` (`assistant_text`) | `text`, `turn`, `step`, `interrupted` |
+| `assistant/message` | `POST /observe` (`assistant_text` e `reasoning`) | `text`, `turn`, `step`, `interrupted` |
 | `tool/call` | `POST /observe` (`pre_tool_use`) | `tool_name`, `call_id`, `tool_input` |
-| `tool/result` | `POST /observe` (`post_tool_use` ou `post_tool_failure`) | `tool_output`, `error` |
+| `tool/result` | `POST /observe` (`post_tool_use`/`post_tool_failure`) | `tool_output`, `error` |
 | `turn/end` | `POST /observe` (`stop`) | `reason`, `assistant_response` |
 | `compaction/start` / `compaction/end` | `POST /observe` (`pre_compact` / `session_compacted`) | — |
 | `session/disposed` | `POST /session/end` | `final: true` |
 
-Observações passam por uma fila em memória com limite e circuit breaker: se o
-servidor cair, o DSH não sente. O servidor ainda aplica o `scrubRecord` dele
-em cada payload, então segredo que entrar por acidente não fica gravado em
-texto puro.
+Fila em memória com limite e circuit breaker: servidor fora do ar não derruba
+a sessão. O servidor aplica o `scrubRecord` dele em cada payload.
 
-### 2. Injeção no system prompt
+### 2. Contexto de sessão (system prompt)
 
-No `agent/created`, o plugin registra uma seção `agentmemory:context` no
-escopo daquele agente, com ordem 120 (depois da persona, antes do plano). A
-seção devolve:
+No `agent/created` (serial e awaited), o plugin abre a sessão, puxa
+`POST /context` com `contextBudget` e registra a seção `agentmemory:context`
+no `agent.ctx`, ordem 120. É o equivalente nativo do `AGENTS.md`: baseline de
+perfil, sessões recentes e lições no começo da conversa.
 
-- um bloco curto `<agentmemory>` com as tools que importam;
-- o bloco que `POST /context` retornou no início da sessão, limitado por
-  `contextBudget`.
+### 3. Recall por turno (contexto dinâmico)
 
-A seção é reavaliada a cada assembly. O **primeiro** assembly do agente é
-segurado até `/session/start` e `/context` responderem (ou `startTimeout`
-estourar), para a sessão já nascer com memória; depois disso o texto fica
-estável e o cache de prompt do gateway continua valendo.
+No `agent/pre-step` — waterfall awaited no escopo do agente — o plugin:
 
-Detalhe de implementação que custou caro: `session/event` é despachado no
-escopo do agente (`agent.ctx.sessions` entra a sessão no store), então um
-listener no contexto raiz **não recebe**. O plugin registra no `agent.ctx`,
-deduplica por `seq` e lê o payload em `event.data` (o `SessionEvent` é um
-envelope `{ type, seq, time, data }`).
+1. pega a última mensagem humana do step e os arquivos tocados na sessão;
+2. chama em paralelo `POST /search` (`targetLayer: "memory"`, narrative) e
+   `POST /lessons/search`; se o conjunto de arquivos mudou, `POST /enrich`;
+3. monta `<memory-recall>` com as lições (confiança + conteúdo) e as memórias,
+   mais `<memory-files>` com o enrich;
+4. **prepend** a mensagem de recall na decisão do `agent/pre-step` (spread do
+   decision, como a doc exige), então ela entra no step a que pertence.
 
-### 3. Tool nativa `memory_context`
+O bloco é deduplicado por `query + arquivos`. Como o system prompt é montado
+antes do waterfall, a injeção não pode ser via provider de contexto; o prepend
+na decisão é o caminho determinado.
 
-Puxa `POST /context` na hora, com o mesmo budget. Serve para quando o
-contexto mudou no meio da sessão (outra sessão gravou uma decisão) sem
-depender do MCP.
+### 4. Enrich por arquivo
+
+Os caminhos saem dos argumentos de `tool/call` (chaves `path`, `file`,
+`file_path`, `filePath`, … e tokens `@arquivo`). Quando o conjunto muda, o
+plugin chama `POST /enrich` com `{ sessionId, files, terms, project }` e anexa
+`<memory-files>…</memory-files>` ao mesmo snapshot de recall. É o que traz
+contexto de arquivo, bugs conhecidos e convenções para perto do turno.
+
+### 5. Tools nativas
+
+- `memory_context` — puxa o bloco fresco de `/context` sob demanda.
+
+## Integração Cordis (pontos de extensão)
+
+| Mecanismo | Onde | Para quê |
+| --- | --- | --- |
+| `agent/created` | root, serial awaited | abrir sessão, anexar agente, prefetch do contexto |
+| `session/event` | `agent.ctx` | captura (o evento é escopado ao agente; root não recebe) |
+| `agent/pre-step` | `agent.ctx`, waterfall | recall por turno: prepend da mensagem na decisão |
+| `systemPrompt.section()` | `agent.ctx`, ordem 120 | baseline de contexto + instruções |
+| `session/disposed` / `agent/disposed` | `agent.ctx` | fechar sessão (final true/false) e desanexar |
+| `ctx.tools.register()` | root, em `ctx.effect` | tool nativa `memory_context` |
+
+Tudo é registrado com `ctx.effect`/`agent.ctx.effect` e desmontado no descarte
+do agente. O plugin não mexe em tools de MCP e não usa `system-prompt/assemble`
+(que é para apresentação, não para adicionar texto).
 
 ## Configuração
 
-Tudo em `cordis.patch.yml`, no seu patch layer:
-
 | Chave | Padrão | Efeito |
 | --- | --- | --- |
-| `url` | `http://localhost:3111` | base do servidor; `AGENTMEMORY_URL` é fallback |
-| `project` | `korolev` | escopo da memória; `auto` usa o basename do cwd |
+| `url` | `http://localhost:3111` | base do servidor |
+| `project` | `korolev` | escopo (`auto` = basename do cwd) |
 | `agentId` | `dsh` | atribuição das observações |
-| `capture` | `true` | liga/desliga a captura |
-| `injectContext` | `true` | injeta o bloco de contexto |
-| `injectInstructions` | `true` | injeta o bloco `<agentmemory>` |
+| `capture` | `true` | captura ligada/desligada |
+| `injectContext` | `true` | contexto de sessão no system prompt |
+| `injectInstructions` | `true` | bloco `<agentmemory>` |
+| `recall` | `true` | recall por turno |
+| `recallBudget` | `350` | tokens do `/search` por turno |
+| `recallLimit` | `4` | itens no `<memory-recall>` |
+| `enrich` | `true` | enrich por arquivo |
+| `enrichBudget` | `600` | teto do `<memory-files>` |
+| `fileLimit` | `20` | arquivos rastreados por sessão |
+| `prefetchTimeout` | `2000` | timeout do prefetch no `pre-step` |
+| `contextBudget` | `1200` | tokens do contexto de sessão |
 | `nativeTool` | `true` | registra `memory_context` |
-| `contextBudget` | `1200` | teto de tokens do bloco injetado |
-| `maxChars` | `8000` | truncamento por observação |
-| `queueLimit` | `2000` | tamanho da fila offline |
-| `consolidateOnEnd` | `false` | roda `crystals/auto` + `consolidate-pipeline` no fim |
-| `timeoutMs` | `2500` | timeout das chamadas |
-| `debug` | `false` | loga cada falha no logger do Host |
+| `consolidateOnEnd` | `false` | `crystals/auto` + pipeline no fim |
+| `debug` | `false` | loga falhas de transporte |
 
-Segredo: lê `~/.agentmemory/secret` primeiro, depois `AGENTMEMORY_SECRET`.
-Iguais ao plugin do OpenCode, para as duas integrações não divergirem.
+Segredo: `~/.agentmemory/secret`, com `AGENTMEMORY_SECRET` como fallback.
 
 ## Como verificar
 
 ```bash
-# a sessão do DSH aparece no servidor?
+# sessão e observações
 curl -fsS -H "Authorization: Bearer $(cat ~/.agentmemory/secret)" \
-  'http://localhost:3111/agentmemory/sessions' | head -c 400
-
-# observações da sessão
-curl -fsS -H "Authorization: Bearer $(cat ~/.agentmemory/secret)" \
-  'http://localhost:3111/agentmemory/observations?sessionId=<session-id>' | head -c 400
+  'http://localhost:3111/agentmemory/sessions?project=korolev&limit=5'
 ```
 
-No DSH, a prova de injeção é a seção aparecer no prompt do próximo turno; com
-`debug: true`, o Host loga as falhas de transporte.
+No log da sessão DSH (`session.v4.jsonl.zstd`), o primeiro `system/message`
+deve conter `<agentmemory>` e `<agentmemory-context>`; os snapshots de
+contexto seguintes devem conter `<memory-recall>`/`<memory-files>` quando
+houver resultado.
 
 ## Limites conhecidos
 
-- O contexto é buscado **uma vez** no início da sessão (antes do primeiro
-  assembly). Para atualizar no meio do caminho, use `memory_context`.
-- `session/disposed` fecha com `final: true`; `agent/disposed` fecha com
-  `final: false` (o finalize ocioso do agentmemory decide), para não marcar
-  como concluída uma sessão que pode ser retomada.
-- `user/message` injetado por plugin/skill/goal não vira `prompt_submit` (só
-  `source.kind === 'user'`), para não poluir o histórico com contexto sintético.
-- `session/disposed` pode não disparar se o processo for morto; a sessão fica
-  `active` e o sweep de abandono do agentmemory resolve depois.
-- O action graph (`actions`/`frontier`/`leases`) não é tocado. Para subagentes
-  do DSH, o `team_task_*` nativo é a fonte de verdade.
-- Não há deduplicação entre DSH e OpenCode além do `sessionId`: cada harness
-  tem o seu, e isso é intencional.
+- O recall roda no caminho crítico do step: `/search` leva ~0,8 s e
+  `/lessons/search` ~9 ms; `prefetchTimeout` limita a espera. Servidor fora,
+  o step segue sem recall.
+- `/search` devolve narrativa; o `<memory-recall>` é truncado por item.
+- O conjunto de arquivos vem dos argumentos de tool, não de `fs/observed`
+  (atribuição de sessão mais confiável no primeiro).
+- `session/disposed` pode não disparar em kill -9; o sweep de abandono do
+  agentmemory resolve.
+- O action graph (`actions`/`frontier`/`leases`) não é tocado.

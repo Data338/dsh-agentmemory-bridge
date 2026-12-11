@@ -14,5 +14,12 @@
         injectContext: true
         injectInstructions: true
         nativeTool: true
+        recall: true
+        recallBudget: 350
+        recallLimit: 4
+        enrich: true
+        enrichBudget: 600
+        fileLimit: 20
+        prefetchTimeout: 2000
         contextBudget: 1200
         consolidateOnEnd: false

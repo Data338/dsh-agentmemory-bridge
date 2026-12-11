@@ -1,16 +1,20 @@
 # dsh-agentmemory-bridge
 
-[DeepSeek Harness](https://github.com/Data338/dsh-mcp-defer) bundle que trata o
-[`agentmemory`](https://github.com/rohitg00/agentmemory) como memória nativa:
-captura a sessão sozinho, injeta o contexto do projeto no system prompt e
-expõe `memory_context` para consulta sob demanda.
+Bundle do [DeepSeek Harness](https://github.com/Data338/dsh-mcp-defer) que trata
+o [`agentmemory`](https://github.com/rohitg00/agentmemory) como memória nativa:
+captura a sessão, injeta o contexto do projeto e traz um recorte relevante **a
+cada turno**.
 
-- **Captura:** `session/start` → `observe` (prompt, resposta, tool call/result,
-  fim de turno, compactação) → `session/end`.
-- **Injeção:** seção `agentmemory:context` no escopo do agente, alimentada por
-  `POST /agentmemory/context` com budget de tokens. O primeiro assembly espera
-  o contexto chegar.
-- **Tool nativa:** `memory_context`, sem depender do MCP.
+- **Captura:** `session/start` → `observe` (prompt, resposta, reasoning, tool
+  call/result, fim de turno, compactação) → `session/end`.
+- **Contexto de sessão:** `agentmemory:context` no system prompt, com
+  `/context` e budget.
+- **Recall por turno:** no `agent/pre-step`, `/search` (memórias) +
+  `/lessons/search` em paralelo, com prepend de `<memory-recall>` na decisão
+  do step.
+- **Enrich por arquivo:** `/enrich` com os caminhos tocados e
+  `<memory-files>` no mesmo snapshot.
+- **Tool nativa:** `memory_context`.
 - **Resiliência:** fila com limite + circuit breaker; servidor fora do ar não
   derruba a sessão.
 
@@ -24,39 +28,40 @@ dsh plugin --profile web add ./dsh-agentmemory-bridge
 Ou pela UI: **Plugins** → **Add plugin** → o diretório clonado. Repita para
 cada perfil que deva capturar (`web`, `minimal`, `tui`, ...).
 
-Requer o servidor agentmemory em `http://localhost:3111` (ou ajuste `url` no
-patch do perfil). O segredo é lido de `~/.agentmemory/secret`, com
-`AGENTMEMORY_SECRET` como fallback.
+Requer o servidor agentmemory em `http://localhost:3111` (ou ajuste `url`). O
+segredo é lido de `~/.agentmemory/secret`, com `AGENTMEMORY_SECRET` como
+fallback.
 
 ## Configuração
-
-Tudo em `cordis.patch.yml` (ou no patch do perfil, sobrescrevendo a linha
-`agentmemory-bridge`):
 
 | Chave | Padrão | Efeito |
 | --- | --- | --- |
 | `url` | `http://localhost:3111` | base do servidor |
-| `project` | `korolev` | escopo da memória (`auto` = basename do cwd) |
+| `project` | `korolev` | escopo (`auto` = basename do cwd) |
 | `agentId` | `dsh` | atribuição das observações |
-| `capture` | `true` | liga/desliga a captura |
-| `injectContext` | `true` | injeta o bloco de contexto |
-| `injectInstructions` | `true` | injeta o bloco `<agentmemory>` |
+| `capture` | `true` | captura ligada/desligada |
+| `injectContext` | `true` | contexto de sessão no system prompt |
+| `recall` | `true` | recall por turno |
+| `recallBudget` | `350` | tokens do `/search` por turno |
+| `recallLimit` | `4` | itens no `<memory-recall>` |
+| `enrich` | `true` | enrich por arquivo |
+| `enrichBudget` | `600` | teto do `<memory-files>` |
+| `contextBudget` | `1200` | tokens do contexto de sessão |
 | `nativeTool` | `true` | registra `memory_context` |
-| `contextBudget` | `1200` | teto de tokens do bloco injetado |
-| `maxChars` | `8000` | truncamento por observação |
-| `consolidateOnEnd` | `false` | `crystals/auto` + `consolidate-pipeline` no fim |
+| `consolidateOnEnd` | `false` | `crystals/auto` + pipeline no fim |
 
-Detalhes, mapeamento de eventos e limites: [`docs/DETAIL.md`](docs/DETAIL.md).
+Mapa completo de eventos, hooks Cordis e limites: [`docs/DETAIL.md`](docs/DETAIL.md).
 
 ## Verificação
 
 ```bash
 curl -fsS -H "Authorization: Bearer $(cat ~/.agentmemory/secret)" \
-  'http://localhost:3111/agentmemory/sessions' | head -c 400
+  'http://localhost:3111/agentmemory/sessions?project=korolev&limit=5'
 ```
 
-A sessão do DSH deve aparecer com observações; no system prompt do primeiro
-turno devem constar `<agentmemory>` e `<agentmemory-context>`.
+No log da sessão DSH devem constar `<agentmemory>` e `<agentmemory-context>`
+no primeiro `system/message`, e `<memory-recall>` nos snapshots de contexto
+quando houver resultado.
 
 ## Licença
 
