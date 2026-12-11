@@ -7,7 +7,7 @@ cada turno**.
 
 - **Captura:** `session/start` → `observe` (prompt, resposta, reasoning, tool
   call/result, fim de turno, compactação) → `session/end`.
-- **Contexto de sessão:** bloco `<memory>` no system prompt, com
+- **Contexto de sessão:** bloco `<memory>` como runtime context required (user-role), com
   `/context` e budget.
 - **Recall por turno:** no `agent/pre-step`, `/search` (memórias) +
   `/lessons/search` em paralelo, com prepend de `<memory>` na decisão

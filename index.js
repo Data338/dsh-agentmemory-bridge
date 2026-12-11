@@ -609,13 +609,17 @@ export function apply(ctx, config) {
 
     if (cfg.injectContext || cfg.injectInstructions) {
       try {
-        record.dispose = agent.ctx.systemPrompt.section({
+        // Contexto required (user-role snapshot) em vez de seção: sobrevive a
+        // persona `complete: true` e a `includeRuntimeContext: false`, que o
+        // preset minimal usa. O system prompt continua sendo só a persona.
+        record.dispose = agent.ctx.systemPrompt.context({
           name: 'agentmemory:context',
           order: SECTION_ORDER,
+          required: true,
           text: () => sectionText(agent),
         });
       } catch (error) {
-        warn(`não consegui registrar a seção de prompt: ${error?.message ?? error}`);
+        warn(`não consegui registrar o contexto de prompt: ${error?.message ?? error}`);
       }
     }
 

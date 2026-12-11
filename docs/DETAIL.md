@@ -37,12 +37,15 @@ há linhagem/goal, para não poluir sessões top-level, e serve de insumo para
 summary/consolidação. O patch é local no `dist` do agentmemory (com backup);
 um upgrade do pacote o sobrescreve.
 
-### 2. Contexto de sessão (system prompt)
+### 2. Contexto de sessão (runtime context)
 
 No `agent/created` (serial e awaited), o plugin abre a sessão, puxa
-`POST /context` com `contextBudget` e registra a seção `agentmemory:context` (texto `<memory>`)
-no `agent.ctx`, ordem 120. É o equivalente nativo do `AGENTS.md`: baseline de
-perfil, sessões recentes e lições no começo da conversa.
+`POST /context` com `contextBudget` e registra o **contexto required**
+`agentmemory:context` no `agent.ctx` (ordem 120), via `systemPrompt.context`.
+Ele vira snapshot user-role e não é descartado por `persona.complete: true` nem
+por `includeRuntimeContext: false` — os dois casos do preset `minimal`. É o
+equivalente nativo do `AGENTS.md`: baseline de perfil, sessões recentes e lições
+no começo da conversa.
 
 ### 3. Recall por turno (contexto dinâmico)
 
@@ -81,7 +84,7 @@ contexto de arquivo, bugs conhecidos e convenções para perto do turno.
 | `agent/created` | root, serial awaited | abrir sessão, anexar agente, prefetch do contexto |
 | `session/event` | `agent.ctx` | captura (o evento é escopado ao agente; root não recebe) |
 | `agent/pre-step` | `agent.ctx`, waterfall | recall por turno: prepend da mensagem na decisão |
-| `systemPrompt.section()` | `agent.ctx`, ordem 120 | baseline de contexto + instruções |
+| `systemPrompt.context()` | `agent.ctx`, ordem 120, `required: true` | baseline de contexto + instruções (user-role) |
 | `session/disposed` / `agent/disposed` | `agent.ctx` | fechar sessão (final true/false) e desanexar |
 | `ctx.tools.register()` | root, em `ctx.effect` | tool nativa única `memory` |
 | `agent.ctx.tools.restrict()` | `agent.ctx` | esconde as tools MCP do agentmemory no DSH |
